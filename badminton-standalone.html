@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>假日羽球揪團</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gradient-to-br from-green-50 to-blue-100 min-h-screen">
+    <div id="app"></div>
+
+    <script>
+        // 使用 localStorage 儲存資料（在同一裝置上共享）
+        const STORAGE_KEY = 'badminton_bookings_v2';
+        
+        let state = {
+            bookings: [],
+            formData: {
+                name: '', phone: '', locations: [], customLocation: '',
+                date: '', startTime: '', endTime: '', password: ''
+            },
+            view: 'form', // 'form', 'success', 'view'
+            editMode: false,
+            editingBooking: null,
+            passwordInput: '',
+            passwordError: false
+        };
+
+        // 載入資料
+        function loadBookings() {
+            try {
+                const stored = localStorage.getItem(STORAGE_KEY);
+                if (stored) {
+                    state.bookings = JSON.parse(stored);
+                }
+            } catch (e) {
+                console.error('載入失敗:', e);
+            }
+        }
+
+        // 儲存資料
+        function saveBookings() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state.bookings));
+            } catch (e) {
+                console.error('儲存失敗:', e);
+            }
+        }
+
+        // 檢查時間重疊
+        function isTimeOverlap(start1, end1, start2, end2) {
+            return start1 < end2 && start2 < end1;
+        }
+
+        // 模糊比對地點
+        function isSimilarLocation(loc1, loc2) {
+            if (!loc1 || !loc2) return false;
+            const l1 = loc1.toLowerCase().trim();
+            const l2 = loc2.toLowerCase().trim();
+            
+            if (l1 === l2) return true;
+            if (l1.includes(l2) || l2.includes(l1)) return true;
+            
+            const removeCommon = (str) => str.replace(/公園|國小|國中|學校|運動場|球場|體育館/g, '');
+            const cleaned1 = removeCommon(l1);
+            const cleaned2 = removeCommon(l2);
+            
+            if (cleaned1 && cleaned2 && (cleaned1 === cleaned2 || cleaned1.includes(cleaned2) || cleaned2.includes(cleaned1))) {
+                return true;
+            }
+            return false;
+        }
+
+        // 取得配對的玩伴
+        function getMatchedBookings() {
+            const userBooking = state.bookings.find(b => b.password === state.passwordInput);
+            if (!userBooking) return [];
+            
+            return state.bookings.filter(b => {
+                if (b.date !== userBooking.date) return false;
+                if (!isTimeOverlap(b.startTime, b.endTime, userBooking.startTime, userBooking.endTime)) return false;
+                
+                const hasLocationOverlap = userBooking.locations.some(userLoc => 
+                    b.locations.some(bLoc => isSimilarLocation(userLoc, bLoc))
+                );
+                return hasLocationOverlap;
+            }).map(b => ({
+                ...b,
+                phone: b.password === state.passwordInput ? b.phone : '***-****',
+                isMe: b.password === state.passwordInput
+            }));
+        }
+
+        // 處理表單提交
+        function handleSubmit() {
+            const allLocations = [...state.formData.locations];
+            if (state.formData.customLocation.trim()) {
+                allLocations.push(state.formData.customLocation.trim());
+            }
+
+            if (!state.formData.name || !state.formData.phone || allLocations.length === 0 || 
+                !state.formData.date || !state.formData.startTime || !state.formData.endTime || 
+                (!state.editMode && !state.formData.password)) {
+                alert('請填寫所有必填欄位（至少選擇一個地點）');
+                return;
+            }
+
+            if (state.formData.startTime >= state.formData.endTime) {
+                alert('結束時間必須晚於開始時間');
+                return;
+            }
+
+            if (state.editMode && state.editingBooking) {
+                const index = state.bookings.findIndex(b => b.id === state.editingBooking.id);
+                if (index !== -1) {
+                    state.bookings[index] = {
+                        ...state.editingBooking,
+                        name: state.formData.name,
+                        phone: state.formData.phone,
+                        locations: allLocations,
+                        date: state.formData.date,
+                        startTime: state.formData.startTime,
+                        endTime: state.formData.endTime
+                    };
+                }
+                state.editMode = false;
+                state.editingBooking = null;
+            } else {
+                const newBooking = {
+                    id: Date.now(),
+                    name: state.formData.name,
+                    phone: state.formData.phone,
+                    locations: allLocations,
+                    date: state.formData.date,
+                    startTime: state.formData.startTime,
+                    endTime: state.formData.endTime,
+                    password: state.formData.password
+                };
+                state.bookings.push(newBooking);
+            }
+
+            saveBookings();
+            state.view = 'success';
+            
+            setTimeout(() => {
+                state.view = 'form';
+                state.formData = {
+                    name: '', phone: '', locations: [], customLocation: '',
+                    date: '', startTime: '', endTime: '', password: ''
+                };
+                render();
+            }, 3000);
+            render();
+        }
+
+        // 處理查看玩伴
+        function handleViewBookings() {
+            const correctPassword = state.bookings.find(b => b.password === state.passwordInput);
+            if (correctPassword) {
+                state.view = 'view';
+                state.passwordError = false;
+            } else {
+                state.passwordError = true;
+            }
+            render();
+        }
+
+        // 處理編輯
+        function handleEdit(booking) {
+            state.editMode = true;
+            state.editingBooking = booking;
+            state.formData = {
+                name: booking.name,
+                phone: booking.phone,
+                locations: booking.locations.filter(loc => ['雙永國小', '春光公園', '玉成公園'].includes(loc)),
+                customLocation: booking.locations.find(loc => !['雙永國小', '春光公園', '玉成公園'].includes(loc)) || '',
+                date: booking.date,
+                startTime: booking.startTime,
+                endTime: booking.endTime,
+                password: booking.password
+            };
+            state.view = 'form';
+            render();
+        }
+
+        // 處理刪除
+        function handleDelete(bookingId) {
+            if (confirm('確定要刪除這個預約嗎？')) {
+                state.bookings = state.bookings.filter(b => b.id !== bookingId);
+                saveBookings();
+                render();
+            }
+        }
+
+        // 渲染介面
+        function render() {
+            const app = document.getElementById('app');
+            
+            if (state.view === 'success') {
+                app.innerHTML = `
+                    <div class="min-h-screen flex items-center justify-center p-4">
+                        <div class="bg-white rounded-2xl shadow-xl p-8 max-w-md w-full text-center">
+                            <div class="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                <svg class="w-10 h-10 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                                </svg>
+                            </div>
+                            <h2 class="text-2xl font-bold text-gray-800 mb-2">${state.editMode ? '更新成功！' : '預約成功！'}🏸</h2>
+                            <p class="text-gray-600 mb-4">期待在球場見到你！</p>
+                            <div class="bg-gradient-to-r from-green-50 to-blue-50 rounded-lg p-4 text-left border-2 border-green-200">
+                                <p class="text-sm text-gray-600 mb-1"><span class="font-semibold">姓名：</span>${state.formData.name}</p>
+                                <p class="text-sm text-gray-600 mb-1"><span class="font-semibold">地點：</span>${[...state.formData.locations, state.formData.customLocation].filter(Boolean).join('、')}</p>
+                                <p class="text-sm text-gray-600 mb-1"><span class="font-semibold">日期：</span>${state.formData.date}</p>
+                                <p class="text-sm text-gray-600"><span class="font-semibold">時段：</span>${state.formData.startTime} - ${state.formData.endTime}</p>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+
+            if (state.view === 'view') {
+                const matched = getMatchedBookings();
+                app.innerHTML = `
+                    <div class="min-h-screen flex items-center justify-center p-4">
+                        <div class="bg-white rounded-2xl shadow-xl p-8 max-w-2xl w-full">
+                            <div class="flex items-center justify-between mb-6">
+                                <h2 class="text-2xl font-bold text-gray-800">我的羽球玩伴</h2>
+                                <button onclick="state.view='form'; state.passwordInput=''; render()" class="text-blue-600 hover:text-blue-700 font-medium">
+                                    返回
+                                </button>
+                            </div>
+                            
+                            ${matched.length > 0 ? `
+                                <div class="space-y-4">
+                                    ${matched.map(booking => `
+                                        <div class="rounded-lg p-4 border-2 ${booking.isMe ? 'bg-gradient-to-r from-blue-50 to-purple-50 border-blue-300' : 'bg-gradient-to-r from-green-50 to-blue-50 border-green-200'}">
+                                            <div class="flex items-start justify-between mb-2">
+                                                <div class="flex items-center gap-2">
+                                                    <p class="font-semibold text-gray-800">${booking.name}</p>
+                                                    ${booking.isMe ? '<span class="text-xs bg-blue-500 text-white px-2 py-0.5 rounded-full">我的預約</span>' : ''}
+                                                </div>
+                                                ${booking.isMe ? `
+                                                    <div class="flex gap-2">
+                                                        <button onclick='handleEdit(${JSON.stringify(booking)})' class="text-blue-600 hover:text-blue-700" title="編輯">
+                                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
+                                                            </svg>
+                                                        </button>
+                                                        <button onclick="handleDelete(${booking.id})" class="text-red-600 hover:text-red-700" title="刪除">
+                                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+                                                            </svg>
+                                                        </button>
+                                                    </div>
+                                                ` : ''}
+                                            </div>
+                                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm text-gray-600">
+                                                <p><span class="font-medium">📞 聯絡方式：</span>${booking.phone}</p>
+                                                <p><span class="font-medium">📍 地點：</span>${booking.locations.join('、')}</p>
+                                                <p><span class="font-medium">📅 日期：</span>${booking.date}</p>
+                                                <p><span class="font-medium">⏰ 時段：</span>${booking.startTime} - ${booking.endTime}</p>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            ` : '<p class="text-gray-500 text-center py-8">目前沒有找到相同時段的玩伴</p>'}
+                            
+                            <div class="mt-6 bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+                                <p class="text-sm text-yellow-800">
+                                    <strong>隱私保護：</strong>為了保護孩童安全，只有預約相同日期、地點且時間重疊的小朋友才能看到彼此的聯絡方式
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+
+            // 表單介面
+            app.innerHTML = `
+                <div class="min-h-screen flex items-center justify-center p-4">
+                    <div class="bg-white rounded-2xl shadow-xl p-6 sm:p-8 max-w-md w-full">
+                        <div class="text-center mb-6">
+                            <div class="text-5xl mb-3">🏸</div>
+                            <h1 class="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
+                                ${state.editMode ? '編輯預約' : '假日羽球揪團'}
+                            </h1>
+                            <p class="text-gray-600 text-sm">
+                                ${state.editMode ? '修改你的預約資訊' : '找個玩伴一起打羽球吧！'}
+                            </p>
+                            <div class="mt-2 text-sm text-gray-500">
+                                目前已有 <span class="font-bold text-green-600">${state.bookings.length}</span> 筆預約
+                            </div>
+                        </div>
+
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    小朋友姓名 <span class="text-red-500">*</span>
+                                </label>
+                                <input type="text" id="name" value="${state.formData.name}" 
+                                    class="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent transition text-sm"
+                                    placeholder="請輸入姓名或暱稱">
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    家長聯絡電話 <span class="text-red-500">*</span>
+                                </label>
+                                <input type="tel" id="phone" value="${state.formData.phone}"
+                                    class="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent transition text-sm"
+                                    placeholder="請輸入家長電話">
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-3">
+                                    打球地點（可複選）<span class="text-red-500">*</span>
+                                </label>
+                                <div class="space-y-2">
+                                    ${['雙永國小', '春光公園', '玉成公園'].map(loc => `
+                                        <label class="flex items-center p-3 border-2 border-gray-300 rounded-lg hover:bg-green-50 hover:border-green-400 cursor-pointer transition">
+                                            <input type="checkbox" data-location="${loc}" ${state.formData.locations.includes(loc) ? 'checked' : ''}
+                                                class="w-5 h-5 text-green-600 border-gray-300 rounded focus:ring-green-500">
+                                            <span class="ml-3 text-sm font-medium text-gray-700">${loc}</span>
+                                        </label>
+                                    `).join('')}
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    其他地點（自填）
+                                </label>
+                                <input type="text" id="customLocation" value="${state.formData.customLocation}"
+                                    class="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent transition text-sm"
+                                    placeholder="若以上地點都不是，可輸入其他地點">
+                                <p class="text-xs text-gray-500 mt-1">可選擇多個地點，增加找到玩伴的機會！</p>
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    日期 <span class="text-red-500">*</span>
+                                </label>
+                                <input type="date" id="date" value="${state.formData.date}"
+                                    class="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent transition text-sm">
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">
+                                        開始時間 <span class="text-red-500">*</span>
+                                    </label>
+                                    <input type="time" id="startTime" value="${state.formData.startTime}"
+                                        class="w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent transition text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">
+                                        結束時間 <span class="text-red-500">*</span>
+                                    </label>
+                                    <input type="time" id="endTime" value="${state.formData.endTime}"
+                                        class="w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent transition text-sm">
+                                </div>
+                            </div>
+
+                            ${!state.editMode ? `
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">
+                                        設定查詢密碼 <span class="text-red-500">*</span>
+                                    </label>
+                                    <input type="password" id="password" value="${state.formData.password}"
+                                        class="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent transition text-sm"
+                                        placeholder="設定一個密碼以便日後查詢">
+                                    <p class="text-xs text-gray-500 mt-1">日後需要此密碼才能查看玩伴名單</p>
+                                </div>
+                            ` : ''}
+
+                            <button onclick="handleSubmit()" 
+                                class="w-full bg-gradient-to-r from-green-500 to-blue-500 text-white font-semibold py-3 rounded-lg hover:from-green-600 hover:to-blue-600 transition transform hover:scale-105 shadow-lg">
+                                ${state.editMode ? '更新預約' : '確認預約'}
+                            </button>
+
+                            ${state.editMode ? `
+                                <button onclick="state.editMode=false; state.editingBooking=null; state.formData={name:'',phone:'',locations:[],customLocation:'',date:'',startTime:'',endTime:'',password:''}; render()"
+                                    class="w-full bg-gray-300 text-gray-700 font-semibold py-3 rounded-lg hover:bg-gray-400 transition">
+                                    取消編輯
+                                </button>
+                            ` : `
+                                <div class="border-t pt-4 mt-4">
+                                    <p class="text-sm font-medium text-gray-700 mb-2 text-center">已經預約過了？</p>
+                                    <div class="flex gap-2">
+                                        <input type="password" id="passwordInput" value="${state.passwordInput}"
+                                            class="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                                            placeholder="輸入你的密碼">
+                                        <button onclick="handleViewBookings()"
+                                            class="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition text-sm font-medium whitespace-nowrap">
+                                            查看玩伴
+                                        </button>
+                                    </div>
+                                    ${state.passwordError ? '<p class="text-red-500 text-xs mt-2">密碼錯誤或沒有預約記錄</p>' : ''}
+                                </div>
+                            `}
+                        </div>
+
+                        <div class="mt-5 bg-yellow-50 border border-yellow-200 rounded-lg p-3">
+                            <p class="text-xs text-yellow-800">
+                                <strong>隱私保護：</strong>只有預約相同日期、地點且時間重疊的小朋友才能互相看到聯絡資訊。
+                            </p>
+                        </div>
+
+                        <div class="mt-3 bg-green-50 border border-green-200 rounded-lg p-3">
+                            <p class="text-xs text-green-800">
+                                <strong>📱 無需登入：</strong>任何人都可以直接使用！資料儲存在你的裝置上。
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // 綁定事件
+            document.getElementById('name')?.addEventListener('input', e => state.formData.name = e.target.value);
+            document.getElementById('phone')?.addEventListener('input', e => state.formData.phone = e.target.value);
+            document.getElementById('customLocation')?.addEventListener('input', e => state.formData.customLocation = e.target.value);
+            document.getElementById('date')?.addEventListener('input', e => state.formData.date = e.target.value);
+            document.getElementById('startTime')?.addEventListener('input', e => state.formData.startTime = e.target.value);
+            document.getElementById('endTime')?.addEventListener('input', e => state.formData.endTime = e.target.value);
+            document.getElementById('password')?.addEventListener('input', e => state.formData.password = e.target.value);
+            document.getElementById('passwordInput')?.addEventListener('input', e => state.passwordInput = e.target.value);
+
+            document.querySelectorAll('[data-location]').forEach(checkbox => {
+                checkbox.addEventListener('change', e => {
+                    const loc = e.target.dataset.location;
+                    if (e.target.checked) {
+                        if (!state.formData.locations.includes(loc)) {
+                            state.formData.locations.push(loc);
+                        }
+                    } else {
+                        state.formData.locations = state.formData.locations.filter(l => l !== loc);
+                    }
+                });
+            });
+        }
+
+        // 初始化
+        loadBookings();
+        render();
+    </script>
+</body>
+</html>
